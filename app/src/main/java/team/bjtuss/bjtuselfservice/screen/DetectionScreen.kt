@@ -324,6 +324,7 @@ fun ClassroomScreen(
     var selectedFilter by remember { mutableStateOf("教室名") }
     var sortOrder by remember { mutableStateOf(false) }
     var onlyCurrentFree by remember { mutableStateOf(false) }
+    var onlyEmptyNow by remember { mutableStateOf(false) }
     var selectedSlots by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var minCapacity by remember { mutableStateOf(0) }
     var showFilterDialog by remember { mutableStateOf(false) }
@@ -336,6 +337,7 @@ fun ClassroomScreen(
     var expandedFloors by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var flashRoom by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var nowTick by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -344,6 +346,14 @@ fun ClassroomScreen(
         }
     }
     val currentSlot = remember(nowTick) { getCurrentClassIndex() }
+
+    LaunchedEffect(showPlanSetup) {
+        if (!showPlanSetup && plannerResult != null) {
+            // Let the setup dialog window finish closing before opening the result.
+            delay(220)
+            showPlannerDialog = true
+        }
+    }
 
     val showDialog = remember { mutableStateOf(false) }
     val selectedClassroom = remember { mutableStateOf<String>("") }
@@ -476,8 +486,20 @@ fun ClassroomScreen(
                     ) {
                         AssistChip(onClick = {}, label = { Text("现在 " + currentTimeLabel()) })
                         AssistChip(
-                            onClick = {},
-                            label = { Text(if (currentSlot >= 0) slotLabel(currentSlot) else "课间") },
+                            onClick = {
+                                if (currentSlot >= 0) {
+                                    selectedSlots = setOf(currentSlot)
+                                    onlyCurrentFree = false
+                                    onlyEmptyNow = false
+                                    minCapacity = 0
+                                }
+                            },
+                            label = {
+                                Text(
+                                    if (currentSlot >= 0) slotLabel(currentSlot) + " · 看无课"
+                                    else "课间"
+                                )
+                            },
                         )
                         AssistChip(
                             onClick = {},
@@ -499,9 +521,10 @@ fun ClassroomScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         FilterChip(
-                            selected = !onlyCurrentFree && selectedSlots.isEmpty() && minCapacity == 0,
+                            selected = !onlyCurrentFree && !onlyEmptyNow && selectedSlots.isEmpty() && minCapacity == 0,
                             onClick = {
                                 onlyCurrentFree = false
+                                onlyEmptyNow = false
                                 selectedSlots = emptySet()
                                 minCapacity = 0
                             },
@@ -511,15 +534,56 @@ fun ClassroomScreen(
                             selected = onlyCurrentFree,
                             onClick = {
                                 onlyCurrentFree = !onlyCurrentFree
+                                onlyEmptyNow = false
                                 selectedSlots = emptySet()
                             },
                             label = { Text("当前空闲") },
+                        )
+                        FilterChip(
+                            selected = onlyEmptyNow,
+                            onClick = {
+                                onlyEmptyNow = !onlyEmptyNow
+                                onlyCurrentFree = false
+                                selectedSlots = emptySet()
+                            },
+                            label = { Text("完全无人") },
                         )
                         AssistChip(
                             onClick = { showFilterDialog = true },
                             label = { Text(if (selectedSlots.isEmpty()) "筛选" else "已选 " + selectedSlots.size + " 节") },
                             leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "跳到课时：",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                        repeat(7) { index ->
+                            FilterChip(
+                                selected = selectedSlots == setOf(index),
+                                onClick = {
+                                    selectedSlots = if (selectedSlots == setOf(index)) {
+                                        emptySet()
+                                    } else {
+                                        setOf(index)
+                                    }
+                                    onlyCurrentFree = false
+                                    onlyEmptyNow = false
+                                    minCapacity = 0
+                                    scope.launch { listState.animateScrollToItem(0) }
+                                },
+                                label = { Text("第" + (index + 1) + "节") },
+                            )
+                        }
                     }
                     AssistChip(
                         onClick = {
@@ -531,6 +595,7 @@ fun ClassroomScreen(
                             planSelectedSlots = if (currentHasFreeRoom) setOf(currentSlot) else emptySet()
                             planCapacity = 0
                             planError = null
+                            plannerResult = null
                             showPlanSetup = true
                         },
                         modifier = Modifier.padding(top = 4.dp),
@@ -624,6 +689,7 @@ fun ClassroomScreen(
                         }
                         classroom.Capacity >= minCapacity &&
                             (!onlyCurrentFree || freeNow) &&
+                            (!onlyEmptyNow || classroom.Used == 0) &&
                             (selectedSlots.isEmpty() || selectedSlots.all { slots?.getOrNull(it) == 0 })
                     }
                     filteredClassroomList = when (selectedFilter) {
@@ -804,7 +870,6 @@ fun ClassroomScreen(
                                             minCapacity = planCapacity,
                                         )
                                         showPlanSetup = false
-                                        showPlannerDialog = true
                                     }
                                 }) { Text("生成规划") }
                             },
