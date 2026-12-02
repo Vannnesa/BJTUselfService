@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MarkEmailRead
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.ripple.rememberRipple
 import androidx.compose.material3.AlertDialog
@@ -128,25 +127,6 @@ fun OtherFunctionScreen() {
                                 .animateContentSize()
                         )
                     }
-                }
-
-                // School Calendar Card
-                item {
-                    FunctionCard(
-                        title = "校历下载",
-                        description = "查看并下载学校最新的校历信息",
-                        icon = Icons.Filled.School,
-                        onClick = {
-                            handleDownload(
-                                coroutineScope,
-                                "校历",
-                                { downloadSchoolCalendar() },
-                                { isDownloading = it },
-                                { showSuccessMessage = it },
-                                { downloadType = it }
-                            )
-                        }
-                    )
                 }
 
                 // Grade List Card
@@ -787,12 +767,6 @@ fun FunctionCard(
 /**
  * Improved download functions with suspend modifier for proper coroutine usage
  */
-suspend fun downloadSchoolCalendar() {
-    withContext(Dispatchers.IO) {
-        OtherFunctionNetworkRepository.downloadSchoolCalendar()
-    }
-}
-
 suspend fun downloadGradeList(isEnglish: Boolean) {
     withContext(Dispatchers.IO) {
         OtherFunctionNetworkRepository.downloadGradeList(isEnglish)
