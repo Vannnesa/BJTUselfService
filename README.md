@@ -2,7 +2,7 @@
 
 > 北京交通大学校园服务 Android 客户端 —— 让校园生活触手可及
 
-[![Latest Release](https://img.shields.io/github/v/release/HFDLYS/BJTUselfService?style=flat-square&label=最新版本)](https://github.com/HFDLYS/BJTUselfService/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/Vannnesa/BJTUselfService?style=flat-square&label=最新版本)](https://github.com/Vannnesa/BJTUselfService/releases/latest)
 [![Android](https://img.shields.io/badge/Android-9.0%2B-brightgreen?style=flat-square&logo=android)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin)](https://kotlinlang.org)
 [![License](https://img.shields.io/github/license/HFDLYS/BJTUselfService?style=flat-square)](LICENSE)
@@ -148,3 +148,4 @@ adb install app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
   - 修复作业上传接口
 - [Vannnesa](https://github.com/Vannnesa)
   - 重构应用界面，实现原生邮箱与教室规划，新增课程高亮及过期考试样式
+  - 新增若干组件功能,文件夹分类管理
