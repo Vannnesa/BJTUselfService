@@ -1,6 +1,7 @@
 package team.bjtuss.bjtuselfservice.repository
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -15,6 +16,7 @@ import team.bjtuss.bjtuselfservice.screen.SpaceLayout
 
 private val Context.spaceLayoutStore by preferencesDataStore(name = "space_layout")
 private val SPACE_LAYOUT_KEY = stringPreferencesKey("layout_json")
+private val EXIT_CANCEL_EXECUTES_KEY = booleanPreferencesKey("exit_cancel_executes")
 
 object SpaceLayoutRepository {
     fun getLayout(): Flow<SpaceLayout> =
@@ -25,6 +27,17 @@ object SpaceLayoutRepository {
     suspend fun saveLayout(layout: SpaceLayout) {
         MainApplication.appContext.spaceLayoutStore.edit { preferences ->
             preferences[SPACE_LAYOUT_KEY] = encode(layout)
+        }
+    }
+
+    fun getExitCancelExecutes(): Flow<Boolean> =
+        MainApplication.appContext.spaceLayoutStore.data.map {
+            it[EXIT_CANCEL_EXECUTES_KEY] ?: true
+        }
+
+    suspend fun setExitCancelExecutes(enabled: Boolean) {
+        MainApplication.appContext.spaceLayoutStore.edit {
+            it[EXIT_CANCEL_EXECUTES_KEY] = enabled
         }
     }
 

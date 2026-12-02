@@ -551,11 +551,17 @@ fun AppNavigation(
     val clickSequence = remember { mutableStateListOf<Int>() }
     val answer = listOf(1, 2, 2, 0, 1, 1)
     var targetPage by remember { mutableIntStateOf(pagerState.currentPage) }
+    var spaceEditing by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     Scaffold(
         containerColor = if (hasBackground) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
         bottomBar = {
 
+        AnimatedVisibility(
+            visible = !spaceEditing,
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it }),
+        ) {
         androidx.compose.foundation.layout.Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -630,7 +636,7 @@ fun AppNavigation(
                 }
             }
         }
-
+        }
     },
 
 
@@ -651,7 +657,10 @@ fun AppNavigation(
                     }
 
                     1 -> {
-                        SpaceScreen(navController = navController)
+                        SpaceScreen(
+                            navController = navController,
+                            onEditModeChanged = { spaceEditing = it },
+                        )
                     }
 
                     2 -> {

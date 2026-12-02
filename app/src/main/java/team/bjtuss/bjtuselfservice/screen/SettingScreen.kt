@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
@@ -111,6 +112,9 @@ fun SettingScreen(mainViewModel: MainViewModel) {
     val checkUpdateEnable by settingViewModel.checkUpdateEnable.collectAsState()
     val currentTheme by settingViewModel.currentTheme.collectAsState()
     val dynamicColorEnable by settingViewModel.dynamicColorEnable.collectAsState()
+    val spaceExitCancelExecutes by team.bjtuss.bjtuselfservice.repository.SpaceLayoutRepository
+        .getExitCancelExecutes().collectAsState(initial = true)
+    val settingScope = rememberCoroutineScope()
 
 
     LazyColumn(
@@ -207,6 +211,35 @@ fun SettingScreen(mainViewModel: MainViewModel) {
 
         item {
             ReminderSettingsCard(settingViewModel)
+        }
+
+        item {
+            Text(
+                text = "应用布局",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+            )
+        }
+        item {
+            SwitchSettingItem(
+                title = "退出确认时执行其他操作",
+                subtitle = "退出按钮变红后，点击新建/重置等仍执行该动作；关闭则只取消退出",
+                iconContent = {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                checked = spaceExitCancelExecutes,
+                onCheckedChange = {
+                    settingScope.launch {
+                        team.bjtuss.bjtuselfservice.repository.SpaceLayoutRepository
+                            .setExitCancelExecutes(it)
+                    }
+                },
+            )
         }
 
         // Auto sync settings section
