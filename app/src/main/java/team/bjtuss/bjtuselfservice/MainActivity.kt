@@ -118,7 +118,6 @@ import team.bjtuss.bjtuselfservice.screen.HomeworkScreen
 import team.bjtuss.bjtuselfservice.screen.OtherFunctionScreen
 import team.bjtuss.bjtuselfservice.screen.SettingScreen
 import team.bjtuss.bjtuselfservice.screen.SpaceFolderScreen
-import team.bjtuss.bjtuselfservice.screen.SpaceLayoutEditorScreen
 import team.bjtuss.bjtuselfservice.screen.SpaceScreen
 import team.bjtuss.bjtuselfservice.statemanager.AppState
 import team.bjtuss.bjtuselfservice.statemanager.AppStateManager
@@ -421,9 +420,6 @@ fun App(mainViewModel: MainViewModel, hasBackground: Boolean = false) {
         composable(RouteManager.Courseware) {
             CoursewareScreen(mainViewModel)
         }
-        composable(RouteManager.SpaceLayoutEditor) {
-            SpaceLayoutEditorScreen(navController)
-        }
         composable(
             route = RouteManager.SpaceFolder,
             arguments = listOf(navArgument("folderId") { type = NavType.StringType }),
@@ -533,7 +529,6 @@ object RouteManager {
     const val Email: String = "Email"
     const val HomeWork: String = "HomeWork"
     const val OtherFunction: String = "OtherFunction"
-    const val SpaceLayoutEditor: String = "SpaceLayoutEditor"
     const val SpaceFolder: String = "SpaceFolder/{folderId}"
 
     //    const val CoursePlatform: String = "CoursePlatform"

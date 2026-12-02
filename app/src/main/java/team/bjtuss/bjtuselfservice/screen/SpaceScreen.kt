@@ -2,12 +2,16 @@ package team.bjtuss.bjtuselfservice.screen
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,74 +22,343 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import kotlinx.coroutines.launch
 import team.bjtuss.bjtuselfservice.RouteManager
 import team.bjtuss.bjtuselfservice.repository.SpaceLayoutRepository
+import kotlin.math.hypot
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SpaceScreen(navController: NavController) {
-    val layout by SpaceLayoutRepository.getLayout()
+    val stored by SpaceLayoutRepository.getLayout()
         .collectAsState(initial = SpaceLayoutRepository.defaultLayout())
+    var entries by remember { mutableStateOf(stored.entries) }
+    var editing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    LaunchedEffect(stored, editing) {
+        if (!editing) entries = stored.entries
+    }
+
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var renamingFolderId by remember { mutableStateOf<String?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var deletingFolderId by remember { mutableStateOf<String?>(null) }
+
+    var draggedId by remember { mutableStateOf<String?>(null) }
+    var dragPosition by remember { mutableStateOf(Offset.Zero) }
+    var hoveredId by remember { mutableStateOf<String?>(null) }
+    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
+
+    fun persist(layoutEntries: List<SpaceEntry>) {
+        scope.launch { SpaceLayoutRepository.saveLayout(SpaceLayout(layoutEntries)) }
+    }
+
+    fun findTarget(position: Offset, excluding: String): String? {
+        itemBounds.entries.firstOrNull { (id, rect) -> id != excluding && rect.contains(position) }?.key?.let { return it }
+        return itemBounds.entries
+            .filter { it.key != excluding }
+            .minByOrNull { (_, rect) ->
+                hypot(rect.center.x - position.x, rect.center.y - position.y)
+            }
+            ?.takeIf { (_, rect) ->
+                hypot(rect.center.x - position.x, rect.center.y - position.y) < 140f
+            }
+            ?.key
+    }
+
+    fun moveAppToFolder(appId: String, folderId: String) {
+        entries = entries.mapNotNull { entry ->
+            when (entry) {
+                is SpaceEntry.App -> if (entry.id == appId) null else entry
+                is SpaceEntry.Folder -> entry.copy(appIds = entry.appIds.filterNot { it == appId })
+            }
+        }.map { entry ->
+            if (entry is SpaceEntry.Folder && entry.id == folderId) {
+                entry.copy(appIds = entry.appIds + appId)
+            } else entry
+        }
+        persist(entries)
+    }
+
+    fun drop() {
+        val sourceId = draggedId ?: return
+        val targetId = hoveredId
+        if (targetId == null || targetId == sourceId) return
+        val source = entries.firstOrNull { it.id == sourceId } ?: return
+        val target = entries.firstOrNull { it.id == targetId } ?: return
+        if (source is SpaceEntry.App && target is SpaceEntry.Folder) {
+            moveAppToFolder(source.id, target.id)
+            return
+        }
+        val from = entries.indexOfFirst { it.id == sourceId }
+        val to = entries.indexOfFirst { it.id == targetId }
+        if (from < 0 || to < 0) return
+        val mutable = entries.toMutableList()
+        mutable.removeAt(from)
+        mutable.add(to, source)
+        entries = mutable
+        persist(entries)
+    }
+
+    fun createFolder() {
+        val name = newFolderName.trim()
+        if (name.isEmpty()) return
+        entries = entries + SpaceEntry.Folder(
+            id = "folder_" + System.currentTimeMillis(),
+            name = name,
+            appIds = emptyList(),
+        )
+        persist(entries)
+        newFolderName = ""
+        showCreateFolder = false
+    }
+
+    fun deleteFolder(folderId: String) {
+        val index = entries.indexOfFirst { it.id == folderId }
+        val folder = entries.getOrNull(index) as? SpaceEntry.Folder ?: return
+        entries = buildList {
+            addAll(entries.take(index))
+            folder.appIds.forEach { add(SpaceEntry.App(it)) }
+            addAll(entries.drop(index + 1))
+        }
+        persist(entries)
+        deletingFolderId = null
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (editing) {
+                TextButton(onClick = {
+                    showCreateFolder = true
+                    newFolderName = ""
+                }) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("新建文件夹")
+                }
+                TextButton(onClick = {
+                    editing = false
+                    persist(entries)
+                }) { Text("完成") }
+            } else {
+                TextButton(onClick = { editing = true }) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("编辑")
+                }
+            }
+        }
+        if (editing) {
+            Text(
+                "长按任意卡片拖动排序；拖到文件夹卡片上即可移入。",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         LazyVerticalGrid(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth().weight(1f),
             columns = GridCells.Adaptive(152.dp),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 100.dp),
+            contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(layout.entries, key = { it.id }) { entry ->
-                when (entry) {
-                    is SpaceEntry.App -> {
-                        SpaceCatalog.app(entry.id)?.let { app ->
-                            SpaceCard(app) { navController.navigate(app.route) }
+            items(entries, key = { it.id }) { entry ->
+                val bounds = itemBounds[entry.id]
+                val isDragging = draggedId == entry.id
+                val isHovered = hoveredId == entry.id
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { itemBounds[entry.id] = it.boundsInRoot() }
+                        .graphicsLayer {
+                            if (isDragging && bounds != null) {
+                                translationX = dragPosition.x - bounds.left
+                                translationY = dragPosition.y - bounds.top
+                                scaleX = 1.04f
+                                scaleY = 1.04f
+                                alpha = 0.92f
+                            }
                         }
-                    }
-                    is SpaceEntry.Folder -> {
-                        FolderCard(entry) {
-                            navController.navigate("SpaceFolder/" + Uri.encode(entry.id))
+                        .pointerInput(editing, entry.id) {
+                            if (!editing) return@pointerInput
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { offset ->
+                                    draggedId = entry.id
+                                    val rect = itemBounds[entry.id]
+                                    dragPosition = rect?.let { Offset(it.left + offset.x, it.top + offset.y) }
+                                        ?: Offset.Zero
+                                    hoveredId = findTarget(dragPosition, entry.id)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragPosition += amount
+                                    hoveredId = findTarget(dragPosition, entry.id)
+                                },
+                                onDragEnd = {
+                                    drop()
+                                    draggedId = null
+                                    hoveredId = null
+                                },
+                                onDragCancel = {
+                                    draggedId = null
+                                    hoveredId = null
+                                },
+                            )
+                        }
+                        .then(
+                            if (!editing) {
+                                Modifier.combinedClickable(
+                                    onClick = {
+                                        when (entry) {
+                                            is SpaceEntry.App -> SpaceCatalog.app(entry.id)?.let {
+                                                navController.navigate(it.route)
+                                            }
+                                            is SpaceEntry.Folder -> navController.navigate(
+                                                "SpaceFolder/" + Uri.encode(entry.id)
+                                            )
+                                        }
+                                    },
+                                    onLongClick = { editing = true },
+                                )
+                            } else Modifier
+                        )
+                ) {
+                    when (entry) {
+                        is SpaceEntry.App -> SpaceCatalog.app(entry.id)?.let {
+                            SpaceCard(it)
+                        }
+                        is SpaceEntry.Folder -> {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                FolderCard(entry, isHovered)
+                                if (editing) {
+                                    Row(
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(2.dp),
+                                    ) {
+                                        IconButton(onClick = {
+                                            renamingFolderId = entry.id
+                                            renameText = entry.name
+                                        }) { Icon(Icons.Default.Edit, contentDescription = "重命名文件夹") }
+                                        IconButton(onClick = { deletingFolderId = entry.id }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "删除文件夹")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        ExtendedFloatingActionButton(
-            onClick = { navController.navigate(RouteManager.SpaceLayoutEditor) },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp),
-            icon = { Icon(Icons.Default.Edit, contentDescription = null) },
-            text = { Text("编辑布局") },
+    }
+
+    if (showCreateFolder) {
+        AlertDialog(
+            onDismissRequest = { showCreateFolder = false },
+            title = { Text("新建文件夹") },
+            text = {
+                OutlinedTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    label = { Text("文件夹名称") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = { TextButton(onClick = { createFolder() }) { Text("创建") } },
+            dismissButton = { TextButton(onClick = { showCreateFolder = false }) { Text("取消") } },
+        )
+    }
+
+    if (renamingFolderId != null) {
+        AlertDialog(
+            onDismissRequest = { renamingFolderId = null },
+            title = { Text("重命名文件夹") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("文件夹名称") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = renamingFolderId ?: return@TextButton
+                    val name = renameText.trim()
+                    if (name.isNotEmpty()) {
+                        entries = entries.map {
+                            if (it is SpaceEntry.Folder && it.id == id) it.copy(name = name) else it
+                        }
+                        persist(entries)
+                    }
+                    renamingFolderId = null
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { renamingFolderId = null }) { Text("取消") } },
+        )
+    }
+
+    if (deletingFolderId != null) {
+        AlertDialog(
+            onDismissRequest = { deletingFolderId = null },
+            title = { Text("删除文件夹") },
+            text = { Text("文件夹内的应用会回到应用列表，不会删除应用。") },
+            confirmButton = {
+                TextButton(onClick = { deletingFolderId?.let { deleteFolder(it) } }) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { deletingFolderId = null }) { Text("取消") } },
         )
     }
 }
 
 @Composable
-internal fun SpaceCard(app: SpaceApp, onClick: () -> Unit) {
+internal fun SpaceCard(app: SpaceApp, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = modifier.fillMaxWidth().then(
+            if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+        ),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -113,12 +386,16 @@ internal fun SpaceCard(app: SpaceApp, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderCard(folder: SpaceEntry.Folder, onClick: () -> Unit) {
+private fun FolderCard(folder: SpaceEntry.Folder, highlighted: Boolean) {
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(
+            containerColor = if (highlighted) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant,
+        ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -133,10 +410,15 @@ private fun FolderCard(folder: SpaceEntry.Folder, onClick: () -> Unit) {
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
+                val names = folder.appIds.mapNotNull { SpaceCatalog.app(it)?.shortName }
+                val intro = names.take(4).joinToString("·") +
+                    if (names.size > 4) "…" else ""
                 Text(
-                    folder.appIds.size.toString() + " 个应用",
+                    intro.ifBlank { "空文件夹" },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
         }
@@ -166,6 +448,8 @@ private fun AppIcon(icon: ImageVector, contentDescription: String) {
 fun SpaceFolderScreen(folderId: String, navController: NavController) {
     val layout by SpaceLayoutRepository.getLayout()
         .collectAsState(initial = SpaceLayoutRepository.defaultLayout())
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
     val folder = layout.entries.filterIsInstance<SpaceEntry.Folder>()
         .firstOrNull { it.id == folderId }
 
@@ -176,6 +460,13 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (folder != null) {
+                        TextButton(onClick = { editing = !editing }) {
+                            Text(if (editing) "完成" else "管理")
+                        }
                     }
                 },
             )
@@ -195,13 +486,30 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
             ) {
                 items(folder.appIds, key = { it }) { appId ->
                     SpaceCatalog.app(appId)?.let { app ->
-                        SpaceCard(app) { navController.navigate(app.route) }
+                        Box {
+                            SpaceCard(app) { navController.navigate(app.route) }
+                            if (editing) {
+                                TextButton(
+                                    onClick = {
+                                        val newEntries = layout.entries.map { entry ->
+                                            if (entry is SpaceEntry.Folder && entry.id == folderId) {
+                                                entry.copy(appIds = entry.appIds.filterNot { it == appId })
+                                            } else entry
+                                        } + SpaceEntry.App(appId)
+                                        scope.launch {
+                                            SpaceLayoutRepository.saveLayout(SpaceLayout(newEntries))
+                                        }
+                                    },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                                ) { Text("移出") }
+                            }
+                        }
                     }
                 }
                 if (folder.appIds.isEmpty()) {
                     item {
                         Text(
-                            "这个文件夹还是空的，去“编辑布局”把应用移进来。",
+                            "这个文件夹还是空的，回应用页长按卡片拖进来。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(8.dp),
