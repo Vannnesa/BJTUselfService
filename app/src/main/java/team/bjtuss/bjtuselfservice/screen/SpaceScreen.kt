@@ -3,6 +3,7 @@ package team.bjtuss.bjtuselfservice.screen
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -322,8 +323,14 @@ fun SpaceScreen(
         AnimatedVisibility(
             visible = editing,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp),
-            enter = slideInVertically(initialOffsetY = { it * 2 }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it * 2 }) + fadeOut(),
+            enter = slideInVertically(
+                initialOffsetY = { it * 2 },
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+            ) + fadeIn(animationSpec = tween(180)),
+            exit = slideOutVertically(
+                targetOffsetY = { it * 2 },
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+            ) + fadeOut(animationSpec = tween(160)),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 SquareAction("新建", Icons.Default.CreateNewFolder) {

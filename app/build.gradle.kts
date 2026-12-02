@@ -23,8 +23,8 @@ android {
         applicationId = "team.bjtuss.bjtuselfservice"
         minSdk = 28
         targetSdk = 36
-        versionCode = 47
-        versionName = "v1.30.0"
+        versionCode = 48
+        versionName = "v1.30.1"
         buildConfigField("String", "FREEC_API_BASE_URL", "\"https://cdn13.koimune.com/\"")
         buildConfigField("String", "FREEC_APP_TOKEN", "\"" + classroomToken.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
 
