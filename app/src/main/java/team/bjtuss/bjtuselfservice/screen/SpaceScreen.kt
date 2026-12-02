@@ -7,8 +7,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -94,12 +94,22 @@ fun SpaceScreen(
         .collectAsState(initial = true)
     var entries by remember { mutableStateOf(stored.entries) }
     var editing by remember { mutableStateOf(false) }
+    var showActionBar by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(stored, editing) {
         if (!editing) entries = stored.entries
     }
-    LaunchedEffect(editing) { onEditModeChanged(editing) }
+    LaunchedEffect(editing) {
+        onEditModeChanged(editing)
+        if (editing) {
+            // Let the bottom navigation finish leaving before the replacement bar appears.
+            delay(240)
+            showActionBar = true
+        } else {
+            showActionBar = false
+        }
+    }
     DisposableEffect(Unit) {
         onDispose { onEditModeChanged(false) }
     }
@@ -321,16 +331,18 @@ fun SpaceScreen(
         }
 
         AnimatedVisibility(
-            visible = editing,
+            visible = showActionBar,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp),
-            enter = slideInVertically(
-                initialOffsetY = { it * 2 },
-                animationSpec = tween(260, easing = FastOutSlowInEasing),
-            ) + fadeIn(animationSpec = tween(180)),
-            exit = slideOutVertically(
-                targetOffsetY = { it * 2 },
-                animationSpec = tween(200, easing = FastOutSlowInEasing),
-            ) + fadeOut(animationSpec = tween(160)),
+            enter = fadeIn(animationSpec = tween(180)) +
+                scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                ),
+            exit = fadeOut(animationSpec = tween(140)) +
+                scaleOut(
+                    targetScale = 0.92f,
+                    animationSpec = tween(160, easing = FastOutSlowInEasing),
+                ),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 SquareAction("新建", Icons.Default.CreateNewFolder) {

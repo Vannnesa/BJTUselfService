@@ -559,8 +559,14 @@ fun AppNavigation(
 
         AnimatedVisibility(
             visible = !spaceEditing,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it }),
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = tween(220),
+            ) + fadeIn(tween(180)),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(220),
+            ) + fadeOut(tween(160)),
         ) {
         androidx.compose.foundation.layout.Row(
             modifier = Modifier
