@@ -49,16 +49,14 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
-            PRERELEASE=false
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             TAG="${{ github.event.inputs.tag }}"
-            if [[ "$TAG" == *-* ]]; then PRERELEASE=true; else PRERELEASE=false; fi
           else
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1 | sed 's/^v//')
             if [ -z "$VERSION" ]; then VERSION="0.0.0"; fi
             TAG="v${VERSION}-${GITHUB_SHA:0:7}"
-            PRERELEASE=true
           fi
+          PRERELEASE=false
 
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           echo "PRERELEASE=${PRERELEASE}" >> "$GITHUB_ENV"
@@ -160,7 +158,7 @@ jobs:
           name: 交大自由行 ${{ env.RELEASE_TAG }}
           body_path: release_notes.md
           files: release-assets/*.apk
-          prerelease: ${{ env.PRERELEASE == 'true' }}
-          make_latest: ${{ env.PRERELEASE == 'false' }}
+          prerelease: false
+          make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

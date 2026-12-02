@@ -23,8 +23,8 @@ android {
         applicationId = "team.bjtuss.bjtuselfservice"
         minSdk = 28
         targetSdk = 36
-        versionCode = 49
-        versionName = "v1.30.2"
+        versionCode = 51
+        versionName = "v1.31.0"
         buildConfigField("String", "FREEC_API_BASE_URL", "\"https://cdn13.koimune.com/\"")
         buildConfigField("String", "FREEC_APP_TOKEN", "\"" + classroomToken.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
 
@@ -33,7 +33,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

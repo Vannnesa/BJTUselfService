@@ -1,21 +1,14 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Moshi Kotlin adapters and Gson caches rely on constructor/property metadata.
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault
+-keep class team.bjtuss.bjtuselfservice.jsonclass.** { *; }
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Update responses are parsed reflectively outside the DTO package.
+-keep class team.bjtuss.bjtuselfservice.repository.GitHubRelease { *; }
+-keep class team.bjtuss.bjtuselfservice.repository.Asset { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve the Gson format used by saved grade selections.
+-keep class team.bjtuss.bjtuselfservice.entity.GradeSelectionRecord { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Java classroom DTOs are loaded by the HTML/JSON bridge and accessed by name.
+-keep class team.bjtuss.bjtuselfservice.web.ClassroomCapacityService$ClassroomCapacity { *; }
+-keep class team.bjtuss.bjtuselfservice.web.ClassroomCapacityService$BuildingInfo { *; }

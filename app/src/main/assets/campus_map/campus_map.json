@@ -1,10 +1,10 @@
 {
-  "image": "campus_map.jpg",
-  "width": 3840,
-  "height": 2304,
+  "image": "campus_map.webp",
+  "width": 3000,
+  "height": 1800,
   "originX": 7168,
   "originY": 6144,
-  "unitsPerPixel": 4,
+  "unitsPerPixel": 5.12,
   "pois": [
     {
       "name": "东校区南门",
