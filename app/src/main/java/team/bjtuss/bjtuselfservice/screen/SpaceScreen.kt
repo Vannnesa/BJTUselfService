@@ -1,5 +1,6 @@
 package team.bjtuss.bjtuselfservice.screen
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,22 +17,22 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Apartment
-import androidx.compose.material.icons.filled.Assignment
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Casino
-import androidx.compose.material.icons.filled.EventAvailable
-import androidx.compose.material.icons.filled.EventNote
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,62 +41,70 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import team.bjtuss.bjtuselfservice.RouteManager
+import team.bjtuss.bjtuselfservice.repository.SpaceLayoutRepository
 
 @Composable
 fun SpaceScreen(navController: NavController) {
-    LazyVerticalGrid(
-        modifier = Modifier.fillMaxSize(),
-        columns = GridCells.Adaptive(152.dp),
-        contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        items(spaces) { space ->
-            SpaceCard(space) { navController.navigate(space.route) }
+    val layout by SpaceLayoutRepository.getLayout()
+        .collectAsState(initial = SpaceLayoutRepository.defaultLayout())
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            modifier = Modifier.fillMaxSize(),
+            columns = GridCells.Adaptive(152.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 100.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(layout.entries, key = { it.id }) { entry ->
+                when (entry) {
+                    is SpaceEntry.App -> {
+                        SpaceCatalog.app(entry.id)?.let { app ->
+                            SpaceCard(app) { navController.navigate(app.route) }
+                        }
+                    }
+                    is SpaceEntry.Folder -> {
+                        FolderCard(entry) {
+                            navController.navigate("SpaceFolder/" + Uri.encode(entry.id))
+                        }
+                    }
+                }
+            }
         }
+        ExtendedFloatingActionButton(
+            onClick = { navController.navigate(RouteManager.SpaceLayoutEditor) },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(20.dp),
+            icon = { Icon(Icons.Default.Edit, contentDescription = null) },
+            text = { Text("编辑布局") },
+        )
     }
 }
 
 @Composable
-private fun SpaceCard(space: Space, onClick: () -> Unit) {
+internal fun SpaceCard(app: SpaceApp, onClick: () -> Unit) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = space.icon,
-                    contentDescription = space.title,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(26.dp),
-                )
-            }
+            AppIcon(app.icon, app.title)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = space.title,
+                    app.title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = space.subtitle,
+                    app.subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -104,22 +113,102 @@ private fun SpaceCard(space: Space, onClick: () -> Unit) {
     }
 }
 
-private val spaces = listOf(
-    Space("成绩", "成绩、均分与变动", Icons.Default.School, RouteManager.Grade),
-    Space("课程表", "本周课程安排", Icons.Default.CalendarMonth, RouteManager.CourseSchedule),
-    Space("考试安排", "考试时间与地点", Icons.Default.EventNote, RouteManager.ExamSchedule),
-    Space("作业", "待办、提交与成绩", Icons.Default.Assignment, RouteManager.HomeWork),
-    Space("课件", "课程资源库", Icons.Default.Folder, RouteManager.Courseware),
-    Space("教室人数评估", "空闲教室与实时人数", Icons.Default.Apartment, RouteManager.Building),
-    Space("随机自习", "随机挑一间当前空闲教室", Icons.Default.Casino, RouteManager.RandomClassroom),
-    Space("教室预约", "查看和取消自习预约", Icons.Default.EventAvailable, RouteManager.ClassroomReservations),
-    Space("校园地图", "北京校区建筑与地点", Icons.Default.Map, RouteManager.CampusMap),
-    Space("其他功能", "校历、成绩单等", Icons.Default.Apps, RouteManager.OtherFunction),
-)
+@Composable
+private fun FolderCard(folder: SpaceEntry.Folder, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            AppIcon(Icons.Default.Folder, folder.name)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    folder.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    folder.appIds.size.toString() + " 个应用",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
 
-private data class Space(
-    val title: String,
-    val subtitle: String,
-    val icon: ImageVector,
-    val route: String,
-)
+@Composable
+private fun AppIcon(icon: ImageVector, contentDescription: String) {
+    Box(
+        modifier = Modifier
+            .size(46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(26.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SpaceFolderScreen(folderId: String, navController: NavController) {
+    val layout by SpaceLayoutRepository.getLayout()
+        .collectAsState(initial = SpaceLayoutRepository.defaultLayout())
+    val folder = layout.entries.filterIsInstance<SpaceEntry.Folder>()
+        .firstOrNull { it.id == folderId }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(folder?.name ?: "文件夹", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = { navController.popBackStack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        if (folder == null) {
+            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Text("文件夹不存在，可能已被删除")
+            }
+        } else {
+            LazyVerticalGrid(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                columns = GridCells.Adaptive(152.dp),
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(folder.appIds, key = { it }) { appId ->
+                    SpaceCatalog.app(appId)?.let { app ->
+                        SpaceCard(app) { navController.navigate(app.route) }
+                    }
+                }
+                if (folder.appIds.isEmpty()) {
+                    item {
+                        Text(
+                            "这个文件夹还是空的，去“编辑布局”把应用移进来。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

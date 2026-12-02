@@ -1,0 +1,109 @@
+package team.bjtuss.bjtuselfservice.repository
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+import team.bjtuss.bjtuselfservice.MainApplication
+import team.bjtuss.bjtuselfservice.screen.SpaceCatalog
+import team.bjtuss.bjtuselfservice.screen.SpaceEntry
+import team.bjtuss.bjtuselfservice.screen.SpaceLayout
+
+private val Context.spaceLayoutStore by preferencesDataStore(name = "space_layout")
+private val SPACE_LAYOUT_KEY = stringPreferencesKey("layout_json")
+
+object SpaceLayoutRepository {
+    fun getLayout(): Flow<SpaceLayout> =
+        MainApplication.appContext.spaceLayoutStore.data.map { preferences ->
+            decode(preferences[SPACE_LAYOUT_KEY])
+        }
+
+    suspend fun saveLayout(layout: SpaceLayout) {
+        MainApplication.appContext.spaceLayoutStore.edit { preferences ->
+            preferences[SPACE_LAYOUT_KEY] = encode(layout)
+        }
+    }
+
+    fun defaultLayout(): SpaceLayout = SpaceCatalog.defaultLayout()
+
+    private fun encode(layout: SpaceLayout): String {
+        val array = JSONArray()
+        layout.entries.forEach { entry ->
+            val json = JSONObject()
+            when (entry) {
+                is SpaceEntry.App -> {
+                    json.put("type", "app")
+                    json.put("id", entry.id)
+                }
+                is SpaceEntry.Folder -> {
+                    json.put("type", "folder")
+                    json.put("id", entry.id)
+                    json.put("name", entry.name)
+                    json.put("apps", JSONArray(entry.appIds))
+                }
+            }
+            array.put(json)
+        }
+        return JSONObject().put("entries", array).toString()
+    }
+
+    private fun decode(raw: String?): SpaceLayout {
+        if (raw.isNullOrBlank()) return normalize(SpaceCatalog.defaultLayout())
+        return runCatching {
+            val array = JSONObject(raw).optJSONArray("entries") ?: JSONArray()
+            val entries = mutableListOf<SpaceEntry>()
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                when (item.optString("type")) {
+                    "app" -> entries += SpaceEntry.App(item.optString("id"))
+                    "folder" -> {
+                        val ids = item.optJSONArray("apps")?.let { apps ->
+                            buildList {
+                                for (j in 0 until apps.length()) {
+                                    apps.optString(j).takeIf { it.isNotBlank() }?.let(::add)
+                                }
+                            }
+                        }.orEmpty()
+                        entries += SpaceEntry.Folder(
+                            id = item.optString("id").ifBlank { "folder_" + i },
+                            name = item.optString("name").ifBlank { "文件夹" },
+                            appIds = ids,
+                        )
+                    }
+                }
+            }
+            normalize(SpaceLayout(entries))
+        }.getOrDefault(normalize(SpaceCatalog.defaultLayout()))
+    }
+
+    private fun normalize(layout: SpaceLayout): SpaceLayout {
+        val seenApps = mutableSetOf<String>()
+        val seenEntries = mutableSetOf<String>()
+        val result = mutableListOf<SpaceEntry>()
+        layout.entries.forEach { entry ->
+            when (entry) {
+                is SpaceEntry.App -> {
+                    if (SpaceCatalog.app(entry.id) != null && seenApps.add(entry.id)) {
+                        result += SpaceEntry.App(entry.id)
+                    }
+                }
+                is SpaceEntry.Folder -> {
+                    val folderId = entry.id.ifBlank { "folder_" + result.size }
+                    if (!seenEntries.add(folderId)) return@forEach
+                    val ids = entry.appIds.filter { appId ->
+                        SpaceCatalog.app(appId) != null && seenApps.add(appId)
+                    }
+                    result += SpaceEntry.Folder(folderId, entry.name.ifBlank { "文件夹" }, ids)
+                }
+            }
+        }
+        SpaceCatalog.apps.forEach { app ->
+            if (seenApps.add(app.id)) result += SpaceEntry.App(app.id)
+        }
+        return SpaceLayout(result)
+    }
+}
