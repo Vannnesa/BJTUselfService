@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -240,11 +241,15 @@ fun SpaceScreen(
                 val bounds = itemBounds[entry.id]
                 val isDragging = draggedId == entry.id
                 val isHovered = hoveredId == entry.id
-                val itemScale = when {
-                    isDragging -> 1.06f
-                    editing -> 0.92f
-                    else -> 1f
-                }
+                val itemScale by animateFloatAsState(
+                    targetValue = when {
+                        isDragging -> 1.06f
+                        editing -> 0.92f
+                        else -> 1f
+                    },
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    label = "space-card-scale",
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
