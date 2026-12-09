@@ -613,8 +613,38 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
         .collectAsState(initial = SpaceLayoutRepository.defaultLayout())
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
+    var draggedId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragPosition by remember { mutableStateOf(Offset.Zero) }
+    var hoveredId by remember { mutableStateOf<String?>(null) }
+    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
     val folder = layout.entries.filterIsInstance<SpaceEntry.Folder>()
         .firstOrNull { it.id == folderId }
+
+    fun findTarget(position: Offset, excluding: String): String? {
+        itemBounds.entries.firstOrNull { (id, rect) -> id != excluding && rect.contains(position) }?.key?.let { return it }
+        return itemBounds.entries
+            .filter { it.key != excluding }
+            .minByOrNull { (_, rect) -> hypot(rect.center.x - position.x, rect.center.y - position.y) }
+            ?.takeIf { (_, rect) -> hypot(rect.center.x - position.x, rect.center.y - position.y) < 150f }
+            ?.key
+    }
+
+    fun reorderFolder(sourceId: String, targetId: String) {
+        val currentFolder = folder ?: return
+        val from = currentFolder.appIds.indexOf(sourceId)
+        val to = currentFolder.appIds.indexOf(targetId)
+        if (from < 0 || to < 0) return
+        val newOrder = currentFolder.appIds.toMutableList()
+        val item = newOrder.removeAt(from)
+        newOrder.add(to.coerceIn(0, newOrder.size), item)
+        val newEntries = layout.entries.map { entry ->
+            if (entry is SpaceEntry.Folder && entry.id == folderId) {
+                entry.copy(appIds = newOrder)
+            } else entry
+        }
+        scope.launch { SpaceLayoutRepository.saveLayout(SpaceLayout(newEntries)) }
+    }
 
     Scaffold(
         topBar = {
@@ -649,7 +679,60 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
             ) {
                 items(folder.appIds, key = { it }) { appId ->
                     SpaceCatalog.app(appId)?.let { app ->
-                        Box {
+                        val isDragging = draggedId == appId
+                        val isHovered = hoveredId == appId
+                        val cardScale by animateFloatAsState(
+                            targetValue = when {
+                                isDragging -> 1.06f
+                                isHovered -> 1.03f
+                                else -> 1f
+                            },
+                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            label = "folder-card-scale",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { itemBounds[appId] = it.boundsInRoot() }
+                                .graphicsLayer {
+                                    scaleX = cardScale
+                                    scaleY = cardScale
+                                    if (isDragging) {
+                                        translationX = dragOffset.x
+                                        translationY = dragOffset.y
+                                        alpha = 0.9f
+                                    }
+                                }
+                                .pointerInput(appId) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { offset ->
+                                            draggedId = appId
+                                            dragOffset = Offset.Zero
+                                            val rect = itemBounds[appId]
+                                            dragPosition = rect?.let { Offset(it.left + offset.x, it.top + offset.y) }
+                                                ?: Offset.Zero
+                                            hoveredId = findTarget(dragPosition, appId)
+                                        },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragOffset += amount
+                                            dragPosition += amount
+                                            hoveredId = findTarget(dragPosition, appId)
+                                        },
+                                        onDragEnd = {
+                                            hoveredId?.let { targetId -> reorderFolder(appId, targetId) }
+                                            draggedId = null
+                                            dragOffset = Offset.Zero
+                                            hoveredId = null
+                                        },
+                                        onDragCancel = {
+                                            draggedId = null
+                                            dragOffset = Offset.Zero
+                                            hoveredId = null
+                                        },
+                                    )
+                                },
+                        ) {
                             SpaceCard(app) { navController.navigate(app.route) }
                             if (editing) {
                                 TextButton(
