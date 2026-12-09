@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,6 +91,7 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 import team.bjtuss.bjtuselfservice.RouteManager
 import team.bjtuss.bjtuselfservice.repository.SpaceLayoutRepository
+import kotlin.math.abs
 import kotlin.math.hypot
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -107,6 +109,7 @@ fun SpaceScreen(
     var showActionBar by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
+    val columns = maxOf(1, (LocalConfiguration.current.screenWidthDp - 20) / 164)
 
     LaunchedEffect(stored, editing) {
         if (!editing) entries = stored.entries
@@ -199,12 +202,28 @@ fun SpaceScreen(
         val target = entries.getOrNull(to.index) ?: return@rememberReorderableLazyGridState
         if (source is SpaceEntry.App && target is SpaceEntry.Folder) {
             pendingFolderId = target.id
+            // Keep the lazy-grid order in sync with the reorder library while hovering.
+            entries = entries.toMutableList().apply {
+                add(to.index, removeAt(from.index))
+            }
             return@rememberReorderableLazyGridState
         }
         pendingFolderId = null
         if (from.index == to.index) return@rememberReorderableLazyGridState
-        entries = entries.toMutableList().apply {
-            add(to.index, removeAt(from.index))
+        val horizontalNeighbor = from.offset.y == to.offset.y &&
+            abs(from.index - to.index) == 1
+        val verticalNeighbor = from.offset.x == to.offset.x &&
+            abs(from.index - to.index) == columns
+        entries = if (horizontalNeighbor || verticalNeighbor) {
+            entries.toMutableList().apply {
+                val moved = this[from.index]
+                this[from.index] = this[to.index]
+                this[to.index] = moved
+            }
+        } else {
+            entries.toMutableList().apply {
+                add(to.index, removeAt(from.index))
+            }
         }
     }
 
@@ -237,7 +256,7 @@ fun SpaceScreen(
         LazyVerticalGrid(
             modifier = Modifier.fillMaxSize(),
             state = gridState,
-            columns = GridCells.Adaptive(152.dp),
+            columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (editing) 126.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
