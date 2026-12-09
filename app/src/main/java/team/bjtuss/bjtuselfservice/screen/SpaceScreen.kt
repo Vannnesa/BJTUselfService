@@ -148,7 +148,10 @@ fun SpaceScreen(
     var pendingFolderId by remember { mutableStateOf<String?>(null) }
     var lastPointer by remember { mutableStateOf(Offset.Zero) }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    var dragGrabOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragCardWidthPx by remember { mutableStateOf(0f) }
     val folderBounds = remember { mutableStateMapOf<String, Rect>() }
+    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
 
     var exitArmed by remember { mutableStateOf(false) }
     var exitTimer by remember { mutableStateOf<Job?>(null) }
@@ -212,6 +215,8 @@ fun SpaceScreen(
         }
         draggedRootId = null
         pendingFolderId = null
+        dragGrabOffset = Offset.Zero
+        dragCardWidthPx = 0f
     }
 
     val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
@@ -353,6 +358,7 @@ fun SpaceScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onGloballyPositioned { itemBounds[entry.id] = it.boundsInRoot() }
                             .graphicsLayer {
                                 scaleX = itemScale
                                 scaleY = itemScale
@@ -365,6 +371,10 @@ fun SpaceScreen(
                                     editing = true
                                     draggedRootId = entry.id
                                     pendingFolderId = null
+                                    val rect = itemBounds[entry.id]
+                                    dragCardWidthPx = rect?.width ?: 0f
+                                    dragGrabOffset = rect?.let { lastPointer - it.topLeft }
+                                        ?: Offset(80.dp.value, 60.dp.value)
                                 },
                                 onDragStopped = { finishRootDrag() },
                             )
@@ -415,19 +425,20 @@ fun SpaceScreen(
         val draggedEntry = draggedRootId?.let { id -> slots.filterNotNull().firstOrNull { it.id == id } }
         if (editing && draggedEntry != null && lastPointer != Offset.Zero) {
             val pointer = lastPointer - rootOrigin
-            val density = LocalDensity.current
-            val cardWidthPx = with(density) { 174.dp.toPx() }
-            val cardHeightPx = with(density) { 100.dp.toPx() }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset {
                         IntOffset(
-                            (pointer.x - cardWidthPx / 2f).roundToInt(),
-                            (pointer.y - cardHeightPx / 2f).roundToInt(),
+                            (pointer.x - dragGrabOffset.x).roundToInt(),
+                            (pointer.y - dragGrabOffset.y).roundToInt(),
                         )
                     }
-                    .width(174.dp)
+                    .width(
+                        if (dragCardWidthPx > 0) {
+                            with(LocalDensity.current) { dragCardWidthPx.toDp() }
+                        } else 174.dp
+                    )
                     .zIndex(20f),
             ) {
                 when (draggedEntry) {
