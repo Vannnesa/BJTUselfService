@@ -31,11 +31,13 @@ sealed interface SpaceEntry {
     data class Folder(
         override val id: String,
         val name: String,
-        val appIds: List<String>,
+        val appIds: List<String?>,
     ) : SpaceEntry
 }
 
-data class SpaceLayout(val entries: List<SpaceEntry>)
+data class SpaceLayout(val slots: List<SpaceEntry?>) {
+    val entries: List<SpaceEntry> get() = slots.filterNotNull()
+}
 
 object SpaceCatalog {
     val apps = listOf(

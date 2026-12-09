@@ -19,6 +19,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -29,12 +30,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,12 +79,17 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import kotlinx.coroutines.Job
@@ -104,7 +112,8 @@ fun SpaceScreen(
         .collectAsState(initial = SpaceLayoutRepository.cachedLayout())
     val exitCancelExecutes by SpaceLayoutRepository.getExitCancelExecutes()
         .collectAsState(initial = true)
-    var entries by remember { mutableStateOf(stored.entries) }
+    var slots by remember { mutableStateOf(stored.slots) }
+    val entries = slots.filterNotNull()
     var editing by remember { mutableStateOf(false) }
     var showActionBar by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -112,7 +121,7 @@ fun SpaceScreen(
     val columns = maxOf(1, (LocalConfiguration.current.screenWidthDp - 20) / 164)
 
     LaunchedEffect(stored, editing) {
-        if (!editing) entries = stored.entries
+        if (!editing) slots = stored.slots
     }
     LaunchedEffect(editing) {
         onEditModeChanged(editing)
@@ -137,6 +146,9 @@ fun SpaceScreen(
 
     var draggedRootId by remember { mutableStateOf<String?>(null) }
     var pendingFolderId by remember { mutableStateOf<String?>(null) }
+    var lastPointer by remember { mutableStateOf(Offset.Zero) }
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    val folderBounds = remember { mutableStateMapOf<String, Rect>() }
 
     var exitArmed by remember { mutableStateOf(false) }
     var exitTimer by remember { mutableStateOf<Job?>(null) }
@@ -146,15 +158,15 @@ fun SpaceScreen(
         label = "exit-color",
     )
 
-    fun persist(layoutEntries: List<SpaceEntry>) {
-        scope.launch { SpaceLayoutRepository.saveLayout(SpaceLayout(layoutEntries)) }
+    fun persist(layoutSlots: List<SpaceEntry?>) {
+        scope.launch { SpaceLayoutRepository.saveLayout(SpaceLayout(layoutSlots)) }
     }
 
     fun finishEdit() {
         exitTimer?.cancel()
         exitArmed = false
         editing = false
-        persist(entries)
+        persist(slots)
     }
 
     fun cancelExitIntent(): Boolean {
@@ -172,87 +184,120 @@ fun SpaceScreen(
     }
 
     fun moveAppToFolder(appId: String, folderId: String) {
-        entries = entries.mapNotNull { entry ->
+        slots = slots.map { entry ->
             when (entry) {
                 is SpaceEntry.App -> if (entry.id == appId) null else entry
                 is SpaceEntry.Folder -> entry.copy(appIds = entry.appIds.filterNot { it == appId })
+                null -> null
             }
         }.map { entry ->
             if (entry is SpaceEntry.Folder && entry.id == folderId) {
                 entry.copy(appIds = entry.appIds + appId)
             } else entry
         }
-        persist(entries)
+        persist(slots)
     }
 
     fun finishRootDrag() {
         val sourceId = draggedRootId
-        val folderId = pendingFolderId
+        val folderId = sourceId?.let { id ->
+            folderBounds.entries.firstOrNull { (folderId, rect) ->
+                folderId != id && rect.contains(lastPointer)
+            }?.key
+        }
         if (sourceId != null && folderId != null) {
             moveAppToFolder(sourceId, folderId)
         } else {
-            persist(entries)
+            persist(slots)
         }
         draggedRootId = null
         pendingFolderId = null
     }
 
     val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
-        val source = entries.getOrNull(from.index) ?: return@rememberReorderableLazyGridState
-        val target = entries.getOrNull(to.index) ?: return@rememberReorderableLazyGridState
+        val working = slots.toMutableList()
+        while (working.size <= maxOf(from.index, to.index)) working += null
+        val source = working.getOrNull(from.index) ?: return@rememberReorderableLazyGridState
+        val target = working.getOrNull(to.index)
         if (source is SpaceEntry.App && target is SpaceEntry.Folder) {
             pendingFolderId = target.id
-            // Keep the lazy-grid order in sync with the reorder library while hovering.
-            entries = entries.toMutableList().apply {
-                add(to.index, removeAt(from.index))
-            }
+            // Folders are drop targets, not slots: never move the folder itself.
             return@rememberReorderableLazyGridState
         }
         pendingFolderId = null
         if (from.index == to.index) return@rememberReorderableLazyGridState
-        val horizontalNeighbor = from.offset.y == to.offset.y &&
-            abs(from.index - to.index) == 1
-        val verticalNeighbor = from.offset.x == to.offset.x &&
-            abs(from.index - to.index) == columns
-        entries = if (horizontalNeighbor || verticalNeighbor) {
-            entries.toMutableList().apply {
-                val moved = this[from.index]
-                this[from.index] = this[to.index]
-                this[to.index] = moved
-            }
+        if (target == null) {
+            working[to.index] = source
+            working[from.index] = null
         } else {
-            entries.toMutableList().apply {
-                add(to.index, removeAt(from.index))
+            val horizontalNeighbor = from.offset.y == to.offset.y &&
+                abs(from.index - to.index) == 1
+            val verticalNeighbor = from.offset.x == to.offset.x &&
+                abs(from.index - to.index) == columns
+            if (horizontalNeighbor || verticalNeighbor) {
+                val moved = working[from.index]
+                working[from.index] = working[to.index]
+                working[to.index] = moved
+            } else {
+                working.add(to.index, working.removeAt(from.index))
             }
         }
+        slots = working.dropLastWhile { it == null }
     }
 
     fun createFolder() {
         val name = newFolderName.trim()
         if (name.isEmpty()) return
-        entries = entries + SpaceEntry.Folder(
+        val folder = SpaceEntry.Folder(
             id = "folder_" + System.currentTimeMillis(),
             name = name,
             appIds = emptyList(),
         )
-        persist(entries)
+        val empty = slots.indexOfFirst { it == null }
+        slots = if (empty >= 0) {
+            slots.toMutableList().apply { this[empty] = folder }
+        } else {
+            slots + folder
+        }
+        persist(slots)
         newFolderName = ""
         showCreateFolder = false
     }
 
     fun deleteFolder(folderId: String) {
-        val index = entries.indexOfFirst { it.id == folderId }
-        val folder = entries.getOrNull(index) as? SpaceEntry.Folder ?: return
-        entries = buildList {
-            addAll(entries.take(index))
-            folder.appIds.forEach { add(SpaceEntry.App(it)) }
-            addAll(entries.drop(index + 1))
+        val index = slots.indexOfFirst { it?.id == folderId }
+        val folder = slots.getOrNull(index) as? SpaceEntry.Folder ?: return
+        val working = slots.toMutableList()
+        working[index] = null
+        folder.appIds.filterNotNull().forEach { appId ->
+            val empty = working.indexOfFirst { it == null }
+            if (empty >= 0) working[empty] = SpaceEntry.App(appId)
+            else working += SpaceEntry.App(appId)
         }
-        persist(entries)
+        slots = working.dropLastWhile { it == null }
+        persist(slots)
         deletingFolderId = null
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val displaySlots = remember(slots, editing, columns) {
+        if (editing) slots + List(columns) { null } else slots.dropLastWhile { it == null }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootOrigin = it.boundsInRoot().topLeft }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.firstOrNull()?.let { change ->
+                            lastPointer = rootOrigin + change.position
+                        }
+                    }
+                }
+            },
+    ) {
         LazyVerticalGrid(
             modifier = Modifier.fillMaxSize(),
             state = gridState,
@@ -261,8 +306,30 @@ fun SpaceScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(entries, key = { it.id }) { entry ->
-                ReorderableItem(reorderState, key = entry.id) { isDragging ->
+            itemsIndexed(displaySlots, key = { index, entry -> entry?.id ?: "empty-$index" }) { index, entry ->
+                if (entry == null) {
+                    ReorderableItem(reorderState, key = "empty-$index") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(118.dp)
+                            .then(
+                                if (editing) {
+                                    Modifier.border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(24.dp),
+                                    )
+                                } else Modifier
+                            ),
+                    )
+                    }
+                } else {
+                ReorderableItem(
+                    reorderState,
+                    key = entry.id,
+                    enabled = entry !is SpaceEntry.Folder,
+                ) { isDragging ->
                     val jiggleTransition = rememberInfiniteTransition(label = "jiggle-" + entry.id)
                     val jiggle by jiggleTransition.animateFloat(
                         initialValue = -1.1f,
@@ -290,7 +357,7 @@ fun SpaceScreen(
                                 scaleX = itemScale
                                 scaleY = itemScale
                                 rotationZ = if (editing && !isDragging) jiggle else 0f
-                                alpha = if (isDragging) 0.9f else 1f
+                                alpha = if (isDragging) 0f else 1f
                             }
                             .longPressDraggableHandle(
                                 onDragStarted = {
@@ -319,8 +386,14 @@ fun SpaceScreen(
                         when (entry) {
                             is SpaceEntry.App -> SpaceCatalog.app(entry.id)?.let { SpaceCard(it) }
                             is SpaceEntry.Folder -> {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    FolderCard(entry, pendingFolderId == entry.id)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onGloballyPositioned { folderBounds[entry.id] = it.boundsInRoot() },
+                                ) {
+                                    val isHovered = pendingFolderId == entry.id ||
+                                        folderBounds[entry.id]?.contains(lastPointer) == true
+                                    FolderCard(entry, isHovered)
                                     if (editing) {
                                         FolderEditorMenu(
                                             onRename = {
@@ -334,6 +407,32 @@ fun SpaceScreen(
                             }
                         }
                     }
+                }
+                }
+            }
+        }
+
+        val draggedEntry = draggedRootId?.let { id -> slots.filterNotNull().firstOrNull { it.id == id } }
+        if (editing && draggedEntry != null && lastPointer != Offset.Zero) {
+            val pointer = lastPointer - rootOrigin
+            val density = LocalDensity.current
+            val cardWidthPx = with(density) { 174.dp.toPx() }
+            val cardHeightPx = with(density) { 100.dp.toPx() }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        IntOffset(
+                            (pointer.x - cardWidthPx / 2f).roundToInt(),
+                            (pointer.y - cardHeightPx / 2f).roundToInt(),
+                        )
+                    }
+                    .width(174.dp)
+                    .zIndex(20f),
+            ) {
+                when (draggedEntry) {
+                    is SpaceEntry.App -> SpaceCatalog.app(draggedEntry.id)?.let { SpaceCard(it) }
+                    is SpaceEntry.Folder -> FolderCard(draggedEntry, false)
                 }
             }
         }
@@ -416,10 +515,10 @@ fun SpaceScreen(
                     val id = renamingFolderId ?: return@TextButton
                     val name = renameText.trim()
                     if (name.isNotEmpty()) {
-                        entries = entries.map {
+                        slots = slots.map {
                             if (it is SpaceEntry.Folder && it.id == id) it.copy(name = name) else it
                         }
-                        persist(entries)
+                        persist(slots)
                     }
                     renamingFolderId = null
                 }) { Text("保存") }
@@ -447,8 +546,8 @@ fun SpaceScreen(
             text = { Text("恢复默认应用顺序，并清空所有自定义文件夹。") },
             confirmButton = {
                 TextButton(onClick = {
-                    entries = SpaceLayoutRepository.defaultLayout().entries
-                    persist(entries)
+                    slots = SpaceLayoutRepository.defaultLayout().slots
+                    persist(slots)
                     showResetConfirm = false
                 }) { Text("重置") }
             },
@@ -577,7 +676,7 @@ private fun FolderCard(folder: SpaceEntry.Folder, highlighted: Boolean) {
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                val names = folder.appIds.mapNotNull { SpaceCatalog.app(it)?.shortName }
+                val names = folder.appIds.mapNotNull { appId -> appId?.let { SpaceCatalog.app(it)?.shortName } }
                 val intro = names.take(4).joinToString("·") + if (names.size > 4) "…" else ""
                 Text(
                     intro.ifBlank { "空文件夹" },
@@ -624,13 +723,34 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
         folderApps = folder?.appIds.orEmpty()
     }
 
+    val folderColumns = maxOf(1, (LocalConfiguration.current.screenWidthDp - 20) / 164)
+    val displayApps = remember(folderApps, editing, folderColumns) {
+        if (editing) folderApps + List(folderColumns) { null } else folderApps
+    }
     val gridState = rememberLazyGridState()
     val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
-        if (from.index in folderApps.indices && to.index in folderApps.indices) {
-            folderApps = folderApps.toMutableList().apply {
-                add(to.index, removeAt(from.index))
+        val working = folderApps.toMutableList()
+        while (working.size <= maxOf(from.index, to.index)) working += null
+        val source = working.getOrNull(from.index) ?: return@rememberReorderableLazyGridState
+        val target = working.getOrNull(to.index)
+        if (from.index == to.index) return@rememberReorderableLazyGridState
+        if (target == null) {
+            working[to.index] = source
+            working[from.index] = null
+        } else {
+            val horizontalNeighbor = from.offset.y == to.offset.y &&
+                abs(from.index - to.index) == 1
+            val verticalNeighbor = from.offset.x == to.offset.x &&
+                abs(from.index - to.index) == folderColumns
+            if (horizontalNeighbor || verticalNeighbor) {
+                val moved = working[from.index]
+                working[from.index] = working[to.index]
+                working[to.index] = moved
+            } else {
+                working.add(to.index, working.removeAt(from.index))
             }
         }
+        folderApps = working.dropLastWhile { it == null }
     }
 
     fun saveOrder() {
@@ -669,12 +789,30 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
             LazyVerticalGrid(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 state = gridState,
-                columns = GridCells.Adaptive(152.dp),
+                columns = GridCells.Fixed(folderColumns),
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(folderApps, key = { it }) { appId ->
+                itemsIndexed(displayApps, key = { index, appId -> appId ?: "empty-$index" }) { index, appId ->
+                    if (appId == null) {
+                        ReorderableItem(reorderState, key = "empty-$index") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(118.dp)
+                                .then(
+                                    if (editing) {
+                                        Modifier.border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                            RoundedCornerShape(24.dp),
+                                        )
+                                    } else Modifier
+                                ),
+                        )
+                        }
+                    } else {
                     SpaceCatalog.app(appId)?.let { app ->
                         ReorderableItem(reorderState, key = appId) { isDragging ->
                             val scale by animateFloatAsState(
@@ -709,7 +847,8 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
                         }
                     }
                 }
-                if (folderApps.isEmpty()) {
+                }
+                if (folderApps.filterNotNull().isEmpty()) {
                     item {
                         Text(
                             "这个文件夹还是空的，回应用页长按卡片拖进来。",
