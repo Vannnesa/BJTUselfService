@@ -764,13 +764,22 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
         folderApps = working.dropLastWhile { it == null }
     }
 
-    fun saveOrder() {
-        val newEntries = layout.entries.map { entry ->
+    fun saveOrder(extraRootAppId: String? = null) {
+        var newSlots = layout.slots.map { entry ->
             if (entry is SpaceEntry.Folder && entry.id == folderId) {
-                entry.copy(appIds = folderApps)
+                entry.copy(appIds = folderApps.dropLastWhile { it == null })
             } else entry
         }
-        scope.launch { SpaceLayoutRepository.saveLayout(SpaceLayout(newEntries)) }
+        if (extraRootAppId != null) {
+            val empty = newSlots.indexOfFirst { it == null }
+            newSlots = if (empty >= 0) {
+                newSlots.toMutableList().apply { this[empty] = SpaceEntry.App(extraRootAppId) }
+            } else {
+                newSlots + SpaceEntry.App(extraRootAppId)
+            }
+        }
+        val savedSlots = newSlots
+        scope.launch { SpaceLayoutRepository.saveLayout(SpaceLayout(savedSlots)) }
     }
 
     Scaffold(
@@ -849,7 +858,7 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
                                     TextButton(
                                         onClick = {
                                             folderApps = folderApps.filterNot { it == appId }
-                                            saveOrder()
+                                            saveOrder(extraRootAppId = appId)
                                         },
                                         modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
                                     ) { Text("移出") }
