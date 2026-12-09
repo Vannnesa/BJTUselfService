@@ -4,7 +4,13 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -79,6 +86,8 @@ import androidx.navigation.NavController
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 import team.bjtuss.bjtuselfservice.RouteManager
 import team.bjtuss.bjtuselfservice.repository.SpaceLayoutRepository
 import kotlin.math.hypot
@@ -90,13 +99,14 @@ fun SpaceScreen(
     onEditModeChanged: (Boolean) -> Unit = {},
 ) {
     val stored by SpaceLayoutRepository.getLayout()
-        .collectAsState(initial = SpaceLayoutRepository.defaultLayout())
+        .collectAsState(initial = SpaceLayoutRepository.cachedLayout())
     val exitCancelExecutes by SpaceLayoutRepository.getExitCancelExecutes()
         .collectAsState(initial = true)
     var entries by remember { mutableStateOf(stored.entries) }
     var editing by remember { mutableStateOf(false) }
     var showActionBar by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val gridState = rememberLazyGridState()
 
     LaunchedEffect(stored, editing) {
         if (!editing) entries = stored.entries
@@ -122,11 +132,8 @@ fun SpaceScreen(
     var deletingFolderId by remember { mutableStateOf<String?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
-    var draggedId by remember { mutableStateOf<String?>(null) }
-    var dragPosition by remember { mutableStateOf(Offset.Zero) }
-    var dragOffset by remember { mutableStateOf(Offset.Zero) }
-    var hoveredId by remember { mutableStateOf<String?>(null) }
-    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
+    var draggedRootId by remember { mutableStateOf<String?>(null) }
+    var pendingFolderId by remember { mutableStateOf<String?>(null) }
 
     var exitArmed by remember { mutableStateOf(false) }
     var exitTimer by remember { mutableStateOf<Job?>(null) }
@@ -161,15 +168,6 @@ fun SpaceScreen(
         if (!wasArmed || exitCancelExecutes) action()
     }
 
-    fun findTarget(position: Offset, excluding: String): String? {
-        itemBounds.entries.firstOrNull { (id, rect) -> id != excluding && rect.contains(position) }?.key?.let { return it }
-        return itemBounds.entries
-            .filter { it.key != excluding }
-            .minByOrNull { (_, rect) -> hypot(rect.center.x - position.x, rect.center.y - position.y) }
-            ?.takeIf { (_, rect) -> hypot(rect.center.x - position.x, rect.center.y - position.y) < 150f }
-            ?.key
-    }
-
     fun moveAppToFolder(appId: String, folderId: String) {
         entries = entries.mapNotNull { entry ->
             when (entry) {
@@ -184,24 +182,30 @@ fun SpaceScreen(
         persist(entries)
     }
 
-    fun drop() {
-        val sourceId = draggedId ?: return
-        val targetId = hoveredId
-        if (targetId == null || targetId == sourceId) return
-        val source = entries.firstOrNull { it.id == sourceId } ?: return
-        val target = entries.firstOrNull { it.id == targetId } ?: return
-        if (source is SpaceEntry.App && target is SpaceEntry.Folder) {
-            moveAppToFolder(source.id, target.id)
-            return
+    fun finishRootDrag() {
+        val sourceId = draggedRootId
+        val folderId = pendingFolderId
+        if (sourceId != null && folderId != null) {
+            moveAppToFolder(sourceId, folderId)
+        } else {
+            persist(entries)
         }
-        val from = entries.indexOfFirst { it.id == sourceId }
-        val to = entries.indexOfFirst { it.id == targetId }
-        if (from < 0 || to < 0) return
-        val mutable = entries.toMutableList()
-        mutable.removeAt(from)
-        mutable.add(to, source)
-        entries = mutable
-        persist(entries)
+        draggedRootId = null
+        pendingFolderId = null
+    }
+
+    val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
+        val source = entries.getOrNull(from.index) ?: return@rememberReorderableLazyGridState
+        val target = entries.getOrNull(to.index) ?: return@rememberReorderableLazyGridState
+        if (source is SpaceEntry.App && target is SpaceEntry.Folder) {
+            pendingFolderId = target.id
+            return@rememberReorderableLazyGridState
+        }
+        pendingFolderId = null
+        if (from.index == to.index) return@rememberReorderableLazyGridState
+        entries = entries.toMutableList().apply {
+            add(to.index, removeAt(from.index))
+        }
     }
 
     fun createFolder() {
@@ -232,71 +236,55 @@ fun SpaceScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             modifier = Modifier.fillMaxSize(),
+            state = gridState,
             columns = GridCells.Adaptive(152.dp),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (editing) 126.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(entries, key = { it.id }) { entry ->
-                val bounds = itemBounds[entry.id]
-                val isDragging = draggedId == entry.id
-                val isHovered = hoveredId == entry.id
-                val itemScale by animateFloatAsState(
-                    targetValue = when {
-                        isDragging -> 1.06f
-                        editing -> 0.92f
-                        else -> 1f
-                    },
-                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                    label = "space-card-scale",
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { itemBounds[entry.id] = it.boundsInRoot() }
-                        .graphicsLayer {
-                            scaleX = itemScale
-                            scaleY = itemScale
-                            if (isDragging) {
-                                translationX = dragOffset.x
-                                translationY = dragOffset.y
-                                alpha = 0.9f
+                ReorderableItem(reorderState, key = entry.id) { isDragging ->
+                    val jiggleTransition = rememberInfiniteTransition(label = "jiggle-" + entry.id)
+                    val jiggle by jiggleTransition.animateFloat(
+                        initialValue = -1.1f,
+                        targetValue = 1.1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(180, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse,
+                            initialStartOffset = StartOffset((entry.id.hashCode() % 180).let { if (it < 0) -it else it }),
+                        ),
+                        label = "jiggle-angle-" + entry.id,
+                    )
+                    val itemScale by animateFloatAsState(
+                        targetValue = when {
+                            isDragging -> 1f
+                            editing -> 0.92f
+                            else -> 1f
+                        },
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "space-card-scale",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                scaleX = itemScale
+                                scaleY = itemScale
+                                rotationZ = if (editing && !isDragging) jiggle else 0f
+                                alpha = if (isDragging) 0.9f else 1f
                             }
-                        }
-                        .pointerInput(editing, entry.id) {
-                            if (!editing) return@pointerInput
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { offset ->
-                                    draggedId = entry.id
-                                    dragOffset = Offset.Zero
-                                    val rect = itemBounds[entry.id]
-                                    dragPosition = rect?.let { Offset(it.left + offset.x, it.top + offset.y) }
-                                        ?: Offset.Zero
-                                    hoveredId = findTarget(dragPosition, entry.id)
+                            .longPressDraggableHandle(
+                                onDragStarted = {
+                                    exitArmed = false
+                                    editing = true
+                                    draggedRootId = entry.id
+                                    pendingFolderId = null
                                 },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    dragOffset += amount
-                                    dragPosition += amount
-                                    hoveredId = findTarget(dragPosition, entry.id)
-                                },
-                                onDragEnd = {
-                                    drop()
-                                    draggedId = null
-                                    dragOffset = Offset.Zero
-                                    hoveredId = null
-                                },
-                                onDragCancel = {
-                                    draggedId = null
-                                    dragOffset = Offset.Zero
-                                    hoveredId = null
-                                },
+                                onDragStopped = { finishRootDrag() },
                             )
-                        }
-                        .then(
-                            if (!editing) {
-                                Modifier.combinedClickable(
-                                    onClick = {
+                            .then(
+                                if (!editing) {
+                                    Modifier.clickable {
                                         when (entry) {
                                             is SpaceEntry.App -> SpaceCatalog.app(entry.id)?.let {
                                                 navController.navigate(it.route)
@@ -305,28 +293,24 @@ fun SpaceScreen(
                                                 "SpaceFolder/" + Uri.encode(entry.id)
                                             )
                                         }
-                                    },
-                                    onLongClick = {
-                                        exitArmed = false
-                                        editing = true
-                                    },
-                                )
-                            } else Modifier
-                        )
-                ) {
-                    when (entry) {
-                        is SpaceEntry.App -> SpaceCatalog.app(entry.id)?.let { SpaceCard(it) }
-                        is SpaceEntry.Folder -> {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                FolderCard(entry, isHovered)
-                                if (editing) {
-                                    FolderEditorMenu(
-                                        onRename = {
-                                            renamingFolderId = entry.id
-                                            renameText = entry.name
-                                        },
-                                        onDelete = { deletingFolderId = entry.id },
-                                    )
+                                    }
+                                } else Modifier
+                            ),
+                    ) {
+                        when (entry) {
+                            is SpaceEntry.App -> SpaceCatalog.app(entry.id)?.let { SpaceCard(it) }
+                            is SpaceEntry.Folder -> {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    FolderCard(entry, pendingFolderId == entry.id)
+                                    if (editing) {
+                                        FolderEditorMenu(
+                                            onRename = {
+                                                renamingFolderId = entry.id
+                                                renameText = entry.name
+                                            },
+                                            onDelete = { deletingFolderId = entry.id },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -606,41 +590,34 @@ private fun AppIcon(icon: ImageVector, contentDescription: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SpaceFolderScreen(folderId: String, navController: NavController) {
     val layout by SpaceLayoutRepository.getLayout()
-        .collectAsState(initial = SpaceLayoutRepository.defaultLayout())
+        .collectAsState(initial = SpaceLayoutRepository.cachedLayout())
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
-    var draggedId by remember { mutableStateOf<String?>(null) }
-    var dragOffset by remember { mutableStateOf(Offset.Zero) }
-    var dragPosition by remember { mutableStateOf(Offset.Zero) }
-    var hoveredId by remember { mutableStateOf<String?>(null) }
-    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
     val folder = layout.entries.filterIsInstance<SpaceEntry.Folder>()
         .firstOrNull { it.id == folderId }
 
-    fun findTarget(position: Offset, excluding: String): String? {
-        itemBounds.entries.firstOrNull { (id, rect) -> id != excluding && rect.contains(position) }?.key?.let { return it }
-        return itemBounds.entries
-            .filter { it.key != excluding }
-            .minByOrNull { (_, rect) -> hypot(rect.center.x - position.x, rect.center.y - position.y) }
-            ?.takeIf { (_, rect) -> hypot(rect.center.x - position.x, rect.center.y - position.y) < 150f }
-            ?.key
+    var folderApps by remember(folderId) { mutableStateOf(folder?.appIds.orEmpty()) }
+    LaunchedEffect(folder?.appIds) {
+        folderApps = folder?.appIds.orEmpty()
     }
 
-    fun reorderFolder(sourceId: String, targetId: String) {
-        val currentFolder = folder ?: return
-        val from = currentFolder.appIds.indexOf(sourceId)
-        val to = currentFolder.appIds.indexOf(targetId)
-        if (from < 0 || to < 0) return
-        val newOrder = currentFolder.appIds.toMutableList()
-        val item = newOrder.removeAt(from)
-        newOrder.add(to.coerceIn(0, newOrder.size), item)
+    val gridState = rememberLazyGridState()
+    val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
+        if (from.index in folderApps.indices && to.index in folderApps.indices) {
+            folderApps = folderApps.toMutableList().apply {
+                add(to.index, removeAt(from.index))
+            }
+        }
+    }
+
+    fun saveOrder() {
         val newEntries = layout.entries.map { entry ->
             if (entry is SpaceEntry.Folder && entry.id == folderId) {
-                entry.copy(appIds = newOrder)
+                entry.copy(appIds = folderApps)
             } else entry
         }
         scope.launch { SpaceLayoutRepository.saveLayout(SpaceLayout(newEntries)) }
@@ -672,87 +649,48 @@ fun SpaceFolderScreen(folderId: String, navController: NavController) {
         } else {
             LazyVerticalGrid(
                 modifier = Modifier.fillMaxSize().padding(padding),
+                state = gridState,
                 columns = GridCells.Adaptive(152.dp),
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(folder.appIds, key = { it }) { appId ->
+                items(folderApps, key = { it }) { appId ->
                     SpaceCatalog.app(appId)?.let { app ->
-                        val isDragging = draggedId == appId
-                        val isHovered = hoveredId == appId
-                        val cardScale by animateFloatAsState(
-                            targetValue = when {
-                                isDragging -> 1.06f
-                                isHovered -> 1.03f
-                                else -> 1f
-                            },
-                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                            label = "folder-card-scale",
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onGloballyPositioned { itemBounds[appId] = it.boundsInRoot() }
-                                .graphicsLayer {
-                                    scaleX = cardScale
-                                    scaleY = cardScale
-                                    if (isDragging) {
-                                        translationX = dragOffset.x
-                                        translationY = dragOffset.y
-                                        alpha = 0.9f
+                        ReorderableItem(reorderState, key = appId) { isDragging ->
+                            val scale by animateFloatAsState(
+                                targetValue = if (isDragging) 1f else 1f,
+                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                label = "folder-reorder-scale",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        alpha = if (isDragging) 0.9f else 1f
                                     }
+                                    .longPressDraggableHandle(
+                                        onDragStarted = {},
+                                        onDragStopped = { saveOrder() },
+                                    ),
+                            ) {
+                                SpaceCard(app) { navController.navigate(app.route) }
+                                if (editing) {
+                                    TextButton(
+                                        onClick = {
+                                            folderApps = folderApps.filterNot { it == appId }
+                                            saveOrder()
+                                        },
+                                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                                    ) { Text("移出") }
                                 }
-                                .pointerInput(appId) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = { offset ->
-                                            draggedId = appId
-                                            dragOffset = Offset.Zero
-                                            val rect = itemBounds[appId]
-                                            dragPosition = rect?.let { Offset(it.left + offset.x, it.top + offset.y) }
-                                                ?: Offset.Zero
-                                            hoveredId = findTarget(dragPosition, appId)
-                                        },
-                                        onDrag = { change, amount ->
-                                            change.consume()
-                                            dragOffset += amount
-                                            dragPosition += amount
-                                            hoveredId = findTarget(dragPosition, appId)
-                                        },
-                                        onDragEnd = {
-                                            hoveredId?.let { targetId -> reorderFolder(appId, targetId) }
-                                            draggedId = null
-                                            dragOffset = Offset.Zero
-                                            hoveredId = null
-                                        },
-                                        onDragCancel = {
-                                            draggedId = null
-                                            dragOffset = Offset.Zero
-                                            hoveredId = null
-                                        },
-                                    )
-                                },
-                        ) {
-                            SpaceCard(app) { navController.navigate(app.route) }
-                            if (editing) {
-                                TextButton(
-                                    onClick = {
-                                        val newEntries = layout.entries.map { entry ->
-                                            if (entry is SpaceEntry.Folder && entry.id == folderId) {
-                                                entry.copy(appIds = entry.appIds.filterNot { it == appId })
-                                            } else entry
-                                        } + SpaceEntry.App(appId)
-                                        scope.launch {
-                                            SpaceLayoutRepository.saveLayout(SpaceLayout(newEntries))
-                                        }
-                                    },
-                                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                                ) { Text("移出") }
                             }
                         }
                     }
                 }
-                if (folder.appIds.isEmpty()) {
+                if (folderApps.isEmpty()) {
                     item {
                         Text(
                             "这个文件夹还是空的，回应用页长按卡片拖进来。",

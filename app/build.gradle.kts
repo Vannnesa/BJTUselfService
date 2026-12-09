@@ -23,8 +23,8 @@ android {
         applicationId = "team.bjtuss.bjtuselfservice"
         minSdk = 28
         targetSdk = 36
-        versionCode = 52
-        versionName = "v1.31.1"
+        versionCode = 57
+        versionName = "v1.31.6"
         buildConfigField("String", "FREEC_API_BASE_URL", "\"https://cdn13.koimune.com/\"")
         buildConfigField("String", "FREEC_APP_TOKEN", "\"" + classroomToken.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
 
@@ -111,6 +111,7 @@ dependencies {
     implementation ("com.airbnb.android:lottie-compose:4.0.0")
     implementation("com.github.yalantis:ucrop:2.2.8")
     implementation("dev.chrisbanes.haze:haze:0.7.1")
+    implementation("sh.calvin.reorderable:reorderable:2.3.3")
     
     // Jetpack Glance for Widgets
     implementation("androidx.glance:glance-appwidget:1.1.0")

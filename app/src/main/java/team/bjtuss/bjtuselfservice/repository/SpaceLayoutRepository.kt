@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import org.json.JSONArray
 import org.json.JSONObject
 import team.bjtuss.bjtuselfservice.MainApplication
@@ -19,12 +20,18 @@ private val SPACE_LAYOUT_KEY = stringPreferencesKey("layout_json")
 private val EXIT_CANCEL_EXECUTES_KEY = booleanPreferencesKey("exit_cancel_executes")
 
 object SpaceLayoutRepository {
+    @Volatile
+    private var cachedLayout: SpaceLayout? = null
+
+    fun cachedLayout(): SpaceLayout = cachedLayout ?: defaultLayout()
+
     fun getLayout(): Flow<SpaceLayout> =
         MainApplication.appContext.spaceLayoutStore.data.map { preferences ->
             decode(preferences[SPACE_LAYOUT_KEY])
-        }
+        }.onEach { cachedLayout = it }
 
     suspend fun saveLayout(layout: SpaceLayout) {
+        cachedLayout = layout
         MainApplication.appContext.spaceLayoutStore.edit { preferences ->
             preferences[SPACE_LAYOUT_KEY] = encode(layout)
         }
